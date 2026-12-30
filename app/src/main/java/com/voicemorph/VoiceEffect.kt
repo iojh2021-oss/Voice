@@ -48,7 +48,7 @@ class VoiceProcessor(private val rate: Int) {
             highPass = 0.99f * (highPass + raw - lastIn)
             lastIn = raw
             envelope = maxOf(abs(highPass), envelope * 0.999f)
-            gate += ((if (envelope > 0.012f) 1f else 0f) - gate) * 0.005f
+            gate += ((if (envelope > 0.006f) 1f else 0f) - gate) * 0.005f
             var x = highPass * gate
             delay[write] = x
             if (ratio != 1f) {

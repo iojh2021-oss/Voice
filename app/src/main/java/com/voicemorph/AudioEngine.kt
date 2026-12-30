@@ -11,8 +11,11 @@ private const val MAX = RATE * 30
 /** All processing stays on the device; recordings live only in memory. */
 class AudioEngine {
     @Volatile var preset = Preset.NORMAL
-    @Volatile var semitones = 0f
+    @Volatile var controls = Controls()
+    @Volatile var frame: Frame? = null
     @Volatile private var running = false
+    @Volatile var failed = false
+        private set
     private var worker: Thread? = null
     private var clip = ShortArray(0)
     val hasClip get() = clip.isNotEmpty()
@@ -26,8 +29,10 @@ class AudioEngine {
     private fun start(onEnd: () -> Unit, job: () -> Unit) {
         stop()
         running = true
+        failed = false
+        frame = null
         worker = thread {
-            try { job() } catch (_: Exception) { }
+            try { job() } catch (_: Exception) { failed = true }
             running = false
             onEnd()
         }
@@ -56,13 +61,18 @@ class AudioEngine {
         val output = player()
         val fx = VoiceProcessor(RATE)
         val buf = ShortArray(CHUNK)
+        val rack = Rack(RATE)
+        val scope = Scope(RATE)
         try {
             input.startRecording()
             output.play()
             while (running) {
                 val n = input.read(buf, 0, CHUNK)
                 if (n <= 0) break
-                fx.process(buf, n, preset, semitones)
+                val c = controls
+                fx.process(buf, n, preset, c.semitones)
+                rack.process(buf, n, c)
+                scope.push(buf, n)?.let { frame = it }
                 output.write(buf, 0, n)
             }
         } finally {
@@ -75,12 +85,14 @@ class AudioEngine {
         val input = recorder()
         val all = ShortArray(MAX)
         var size = 0
+        val scope = Scope(RATE)
         try {
             input.startRecording()
             while (running && size < MAX) {
                 val n = input.read(all, size, minOf(CHUNK, MAX - size))
                 if (n <= 0) break
                 size += n
+                scope.push(all.copyOfRange(size - n, size), n)?.let { frame = it }
             }
         } finally {
             input.release()
@@ -92,13 +104,18 @@ class AudioEngine {
         val output = player()
         val fx = VoiceProcessor(RATE)
         val buf = ShortArray(CHUNK)
+        val rack = Rack(RATE)
+        val scope = Scope(RATE)
         var pos = 0
         try {
             output.play()
             while (running && pos < clip.size) {
                 val n = minOf(CHUNK, clip.size - pos)
                 clip.copyInto(buf, 0, pos, pos + n)
-                fx.process(buf, n, preset, semitones)
+                val c = controls
+                fx.process(buf, n, preset, c.semitones)
+                rack.process(buf, n, c.copy(speaker = false))
+                scope.push(buf, n)?.let { frame = it }
                 output.write(buf, 0, n)
                 pos += n
             }
